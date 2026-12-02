@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>接星星 · 一句话做出来的小游戏</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #12082a; }
+  body { font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+  #wrap { position: relative; width: 100vw; height: 100dvh; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .panel {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    text-align: center; color: #fff; width: 86%; max-width: 420px;
+    background: rgba(20, 8, 46, 0.72); border: 2px solid rgba(255, 215, 120, 0.55);
+    border-radius: 24px; padding: 28px 22px; backdrop-filter: blur(4px);
+  }
+  .panel h1 { font-size: 34px; letter-spacing: 2px; margin-bottom: 6px; }
+  .panel p { font-size: 16px; line-height: 1.7; color: #ffe9a8; }
+  .panel .sub { font-size: 13px; color: #c9b8ef; margin-top: 10px; }
+  .btn {
+    display: inline-block; margin-top: 18px; padding: 13px 34px; font-size: 19px; font-weight: bold;
+    color: #2a0a4a; background: linear-gradient(180deg, #ffe27a, #ffb63d); border: none;
+    border-radius: 999px; cursor: pointer; box-shadow: 0 6px 0 #c77f1a, 0 10px 24px rgba(0,0,0,.45);
+  }
+  .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #c77f1a; }
+  #score { font-size: 26px; font-weight: bold; color: #fff; }
+  .hidden { display: none; }
+  #credit {
+    position: absolute; left: 0; right: 0; bottom: 10px; text-align: center;
+    font-size: 12px; color: rgba(255,255,255,.55); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div class="panel" id="startPanel">
+    <h1>⭐ 接星星 ⭐</h1>
+    <p>移动小鲸鱼，接住天上落下的星星<br>接到 +10 分，漏掉扣一颗心<br>3 颗心用完游戏结束</p>
+    <p class="sub">一句话提示词做出来的小游戏<br>「做一个接星星的小游戏」</p>
+    <button class="btn" id="startBtn">开始游戏</button>
+  </div>
+  <div class="panel hidden" id="overPanel">
+    <h1>游戏结束</h1>
+    <p>你接到了 <span id="finalScore">0</span> 分<br><span id="rankText"></span></p>
+    <button class="btn" id="againBtn">再玩一次</button>
+  </div>
+  <div id="credit">made by 雪糕 · one prompt, one game · make.fun</div>
+</div>
+<script>
+(function () {
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+  var SEA_Y = 0;
+
+  function resize() {
+    W = canvas.clientWidth; H = canvas.clientHeight;
+    canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    SEA_Y = H - Math.max(64, H * 0.07);
+  }
+  window.addEventListener('resize', resize); resize();
+
+  // ---- game state ----
+  var state = 'start'; // start | play | over
+  var score = 0, hearts = 3, time = 0, spawnT = 0, shake = 0;
+  var whale = { x: 0, tx: 0, y: 0, tilt: 0 };
+  var stars = [], parts = [], popups = [], bgStars = [];
+  var i, s;
+
+  for (i = 0; i < 70; i++) {
+    bgStars.push({ x: Math.random(), y: Math.random(), r: Math.random() * 1.8 + 0.6, p: Math.random() * 6.28, sp: 0.5 + Math.random() * 1.5 });
+  }
+
+  function whaleY() { return SEA_Y - 46; }
+  function reset() {
+    score = 0; hearts = 3; time = 0; spawnT = 0;
+    stars = []; parts = []; popups = [];
+    whale.x = W / 2; whale.tx = W / 2;
+  }
+
+  function spawnStar() {
+    var speed = 150 + Math.min(240, time * 6) + Math.random() * 60;
+    stars.push({
+      x: 30 + Math.random() * (W - 60), y: -30,
+      vy: speed, sway: Math.random() * 40 + 10, ph: Math.random() * 6.28,
+      r: 15 + Math.random() * 7, rot: Math.random() * 6.28
+    });
+  }
+
+  function burst(x, y, color, n) {
+    for (var k = 0; k < n; k++) {
+      var a = Math.random() * 6.28, v = 60 + Math.random() * 160;
+      parts.push({ x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0.6 + Math.random() * 0.4, t: 0, color: color, r: 2 + Math.random() * 3 });
+    }
+  }
+
+  function drawStarShape(x, y, r, rot, color) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+    ctx.beginPath();
+    for (var k = 0; k < 8; k++) {
+      var ang = k * Math.PI / 4 - Math.PI / 2;
+      var rr = (k % 2 === 0) ? r : r * 0.42;
+      var px = Math.cos(ang) * rr, py = Math.sin(ang) * rr;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill(); ctx.restore();
+  }
+
+  function drawWhale(x, y, scale, tilt) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.scale(scale, scale);
+    // tail
+    ctx.fillStyle = '#6fb7ff';
+    ctx.beginPath(); ctx.moveTo(-58, -6); ctx.quadraticCurveTo(-92, -34, -84, 4);
+    ctx.quadraticCurveTo(-70, 10, -58, 8); ctx.closePath(); ctx.fill();
+    // body
+    var g = ctx.createLinearGradient(0, -34, 0, 26);
+    g.addColorStop(0, '#8ec9ff'); g.addColorStop(1, '#3d8fe8');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(0, 0, 72, 32, 0, 0, 6.29); ctx.fill();
+    // belly
+    ctx.fillStyle = '#dff1ff';
+    ctx.beginPath(); ctx.ellipse(6, 12, 52, 16, 0, 0, 6.29); ctx.fill();
+    // spout
+    ctx.strokeStyle = 'rgba(190,225,255,.9)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-8, -32); ctx.quadraticCurveTo(-14, -52, -26, -58); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(4, -32); ctx.quadraticCurveTo(6, -54, 16, -62); ctx.stroke();
+    // eye + smile + blush
+    ctx.fillStyle = '#12325e';
+    ctx.beginPath(); ctx.arc(34, -8, 5.5, 0, 6.29); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(36, -10, 1.8, 0, 6.29); ctx.fill();
+    ctx.strokeStyle = '#12325e'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(44, 4, 9, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,150,180,.55)';
+    ctx.beginPath(); ctx.ellipse(50, 2, 7, 4.5, 0, 0, 6.29); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHeart(x, y, r, filled) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(r / 10, r / 10);
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.bezierCurveTo(-11, -2, -7, -11, 0, -5);
+    ctx.bezierCurveTo(7, -11, 11, -2, 0, 8);
+    ctx.closePath();
+    ctx.fillStyle = filled ? '#ff5d7a' : 'rgba(255,255,255,.25)'; ctx.fill();
+    ctx.restore();
+  }
+
+  function update(dt) {
+    time += dt;
+    if (state === 'play') {
+      spawnT += dt;
+      if (spawnT > 0.62) { spawnT = 0; spawnStar(); }
+      var dx = whale.tx - whale.x;
+      whale.x += dx * Math.min(1, dt * 10);
+      whale.tilt = Math.max(-0.16, Math.min(0.16, dx * 0.0012));
+      for (var k = stars.length - 1; k >= 0; k--) {
+        var st = stars[k];
+        st.y += st.vy * dt; st.rot += dt * 1.5;
+        st.x += Math.sin(time * 2 + st.ph) * st.sway * dt;
+        // caught?
+        if (st.y > whaleY() - 34 && st.y < whaleY() + 30 && Math.abs(st.x - whale.x) < 78) {
+          score += 10;
+          burst(st.x, st.y, '#ffd94d', 14);
+          popups.push({ x: st.x, y: st.y - 10, t: 0, text: '+10' });
+          stars.splice(k, 1);
+        } else if (st.y > SEA_Y + 10) {
+          hearts -= 1; shake = 0.35;
+          burst(st.x, SEA_Y, '#9fb4d8', 10);
+          stars.splice(k, 1);
+          if (hearts <= 0) { gameOver(); }
+        }
+      }
+    }
+    for (var j = parts.length - 1; j >= 0; j--) {
+      var p = parts[j]; p.t += dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt;
+      if (p.t > p.life) parts.splice(j, 1);
+    }
+    for (var m = popups.length - 1; m >= 0; m--) {
+      popups[m].t += dt; popups[m].y -= 40 * dt;
+      if (popups[m].t > 0.9) popups.splice(m, 1);
+    }
+    if (shake > 0) shake -= dt;
+  }
+
+  function gameOver() {
+    state = 'over';
+    document.getElementById('finalScore').textContent = score;
+    document.getElementById('rankText').textContent =
+      score >= 150 ? '你是接星星大师！' : score >= 80 ? '不错，再来一把？' : '小鲸鱼相信你下次更棒！';
+    document.getElementById('overPanel').classList.remove('hidden');
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * 10 * shake, (Math.random() - 0.5) * 10 * shake);
+    // sky
+    var sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#160b33'); sky.addColorStop(0.55, '#2c1157'); sky.addColorStop(1, '#4a1a6e');
+    ctx.fillStyle = sky; ctx.fillRect(-20, -20, W + 40, H + 40);
+    // moon
+    ctx.fillStyle = '#ffeec2';
+    ctx.beginPath(); ctx.arc(W - 84, 92, 34, 0, 6.29); ctx.fill();
+    ctx.fillStyle = 'rgba(255,238,194,.25)';
+    ctx.beginPath(); ctx.arc(W - 84, 92, 48, 0, 6.29); ctx.fill();
+    // twinkling bg stars
+    for (var b = 0; b < bgStars.length; b++) {
+      var bs = bgStars[b];
+      var a = 0.35 + 0.65 * Math.abs(Math.sin(time * bs.sp + bs.p));
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(bs.x * W, bs.y * SEA_Y, bs.r, 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // sea
+    var sea = ctx.createLinearGradient(0, SEA_Y, 0, H);
+    sea.addColorStop(0, '#1b4d8f'); sea.addColorStop(1, '#0d2a55');
+    ctx.fillStyle = sea; ctx.fillRect(0, SEA_Y, W, H - SEA_Y);
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, SEA_Y); ctx.lineTo(W, SEA_Y); ctx.stroke();
+    // falling stars
+    for (var k = 0; k < stars.length; k++) {
+      var st = stars[k];
+      ctx.save(); ctx.globalAlpha = 0.35;
+      drawStarShape(st.x, st.y, st.r + 10, st.rot, '#ffdf6b');
+      ctx.restore();
+      drawStarShape(st.x, st.y, st.r, st.rot, '#ffd94d');
+    }
+    // whale
+    drawWhale(whale.x, whaleY(), Math.min(1.15, W / 430), whale.tilt);
+    // particles
+    for (var j = 0; j < parts.length; j++) {
+      var p = parts[j];
+      ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // popups
+    ctx.textAlign = 'center'; ctx.font = 'bold 26px sans-serif';
+    for (var m = 0; m < popups.length; m++) {
+      var pp = popups[m];
+      ctx.globalAlpha = Math.max(0, 1 - pp.t / 0.9);
+      ctx.fillStyle = '#ffe27a';
+      ctx.fillText(pp.text, pp.x, pp.y);
+    }
+    ctx.globalAlpha = 1;
+    // HUD
+    ctx.textAlign = 'left'; ctx.font = 'bold 26px sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText('分数 ' + score, 18, 44);
+    for (var h = 0; h < 3; h++) drawHeart(W - 30 - h * 36, 36, 13, h < hearts);
+    ctx.restore();
+  }
+
+  var last = performance.now();
+  function loop(now) {
+    var dt = Math.min(0.05, (now - last) / 1000); last = now;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+
+  function pointerX(e) {
+    var r = canvas.getBoundingClientRect();
+    var cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    whale.tx = Math.max(80, Math.min(W - 80, cx));
+  }
+  canvas.addEventListener('pointermove', function (e) { if (state === 'play') pointerX(e); });
+  canvas.addEventListener('pointerdown', function (e) { if (state === 'play') pointerX(e); });
+  window.addEventListener('keydown', function (e) {
+    if (state !== 'play') return;
+    if (e.key === 'ArrowLeft') whale.tx = Math.max(80, whale.tx - 60);
+    if (e.key === 'ArrowRight') whale.tx = Math.min(W - 80, whale.tx + 60);
+  });
+
+  document.getElementById('startBtn').addEventListener('click', function () {
+    document.getElementById('startPanel').classList.add('hidden');
+    reset(); state = 'play';
+  });
+  document.getElementById('againBtn').addEventListener('click', function () {
+    document.getElementById('overPanel').classList.add('hidden');
+    reset(); state = 'play';
+  });
+
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
