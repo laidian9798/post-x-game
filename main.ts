@@ -16,7 +16,7 @@
 // Local check, the way the grader runs it:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
@@ -27,5 +27,19 @@ try {
   copyFileSync(join(BOT_DIR, 'POST.json'), join(OUTPUT_DIR, 'POST.json'));
 } catch (err) {
   console.error(`POST.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+// Refuse the placeholder and any address that is not a real X post:
+// the gate would reject it, so fail here with a clear message instead.
+let postedUrl: unknown;
+try {
+  postedUrl = (JSON.parse(readFileSync(join(OUTPUT_DIR, 'POST.json'), 'utf8')) as { url?: unknown }).url;
+} catch (err) {
+  console.error(`POST.json could not be read back: ${(err as Error).message}`);
+  process.exit(1);
+}
+if (typeof postedUrl !== 'string' || !/^https:\/\/x\.com\/[^/]+\/status\/\d+$/.test(postedUrl)) {
+  console.error(`POST.json does not name a real X post: ${JSON.stringify(postedUrl)}`);
   process.exit(1);
 }
